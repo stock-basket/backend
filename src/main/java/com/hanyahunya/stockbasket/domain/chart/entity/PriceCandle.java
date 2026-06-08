@@ -29,4 +29,7 @@ public class PriceCandle {
     @Column(nullable = false) private long high;
     @Column(nullable = false) private long low;
     @Column(nullable = false) private long close;
+
+    @Column(nullable = false, columnDefinition = "BIGINT NOT NULL DEFAULT 0")
+    private long volume;
 }

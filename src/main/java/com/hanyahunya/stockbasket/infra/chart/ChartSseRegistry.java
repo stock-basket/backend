@@ -36,7 +36,7 @@ public class ChartSseRegistry {
             log.debug("[Chart SSE] broadcast 건너뜀 — 구독자 없음: {}", stockCode);
             return;
         }
-        log.info("[Chart SSE] broadcast — stockCode={}, price={}, 구독자={}", stockCode, price, list.size());
+        log.debug("[Chart SSE] broadcast — stockCode={}, price={}, 구독자={}", stockCode, price, list.size());
 
         String json = "{\"stockCode\":\"%s\",\"price\":%d,\"time\":\"%s\"}"
                 .formatted(stockCode, price, Instant.now());

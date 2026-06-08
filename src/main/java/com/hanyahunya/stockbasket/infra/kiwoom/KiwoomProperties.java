@@ -6,6 +6,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public record KiwoomProperties(
         String tokenUrl,
         String wsUrl,
+        String restUrl,
         String appkey,
         String secretkey
 ) {}

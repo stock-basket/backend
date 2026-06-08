@@ -3,8 +3,6 @@ package com.hanyahunya.stockbasket.infra.kiwoom;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import com.hanyahunya.stockbasket.domain.stock.repository.StockRepository;
-import com.hanyahunya.stockbasket.domain.user.entity.UserSetting;
-import com.hanyahunya.stockbasket.domain.user.repository.UserSettingRepository;
 import com.hanyahunya.stockbasket.infra.chart.CandleAggregator;
 import com.hanyahunya.stockbasket.infra.chart.ChartSseRegistry;
 import jakarta.annotation.PreDestroy;
@@ -24,7 +22,6 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -46,10 +43,10 @@ public class KiwoomWebSocketClient implements ApplicationListener<ApplicationRea
     private final KiwoomTokenManager tokenManager;
     private final PriceStore priceStore;
     private final StockRepository stockRepository;
-    private final UserSettingRepository userSettingRepository;
     private final ObjectMapper objectMapper;
     private final ChartSseRegistry chartSseRegistry;
     private final CandleAggregator candleAggregator;
+    private final KiwoomChartIngestionService ingestionService;
 
     private static final int PING_INTERVAL_SEC = 20;
 
@@ -74,6 +71,12 @@ public class KiwoomWebSocketClient implements ApplicationListener<ApplicationRea
 
     @Override
     public void onApplicationEvent(ApplicationReadyEvent event) {
+        List<String> codes = stockRepository.findAllRegisteredStockCodes();
+        if (!codes.isEmpty()) {
+            log.info("[Kiwoom] 서버 기동 갭 보정 시작 — {}개 종목 (백그라운드)", codes.size());
+            codes.forEach(ingestionService::refreshHistory);
+        }
+
         if (isMarketHours()) {
             reconnectExecutor.submit(this::doConnect);
         } else {
@@ -123,7 +126,9 @@ public class KiwoomWebSocketClient implements ApplicationListener<ApplicationRea
     }
 
     private void loadAndSubscribeAll() {
-        List<String> dbCodes = stockRepository.findVolatilityEnabledStockCodes();
+        // 분봉 차트 연속성을 위해 user_stock에 등록된 종목 전체 구독
+        // 알림 발송 여부는 AlertService에서 사용자 설정별로 별도 판단
+        List<String> dbCodes = stockRepository.findAllRegisteredStockCodes();
         dbCodes.forEach(priceStore::initStock);
         subscribedCodes.addAll(dbCodes);
 
@@ -133,15 +138,12 @@ public class KiwoomWebSocketClient implements ApplicationListener<ApplicationRea
         }
         List<String> all = new java.util.ArrayList<>(subscribedCodes);
         sendReg(all);
-        log.info("[Kiwoom] SUBSCRIBED {} 종목 (DB:{}, 차트:{})",
-                all.size(), dbCodes.size(), all.size() - dbCodes.size());
+        log.info("[Kiwoom] SUBSCRIBED {} 종목", all.size());
     }
 
     /** StockServiceImpl.addToBasket()에서 호출 — 신규 종목 실시간 구독 */
-    public void ensureSubscribed(String stockCode, UUID userId) {
+    public void ensureSubscribed(String stockCode) {
         if (!isMarketHours()) return;
-        UserSetting setting = userSettingRepository.findByUser_Id(userId);
-        if (setting == null || !setting.isVolatilityAlertEnabled()) return;
         if (subscribedCodes.add(stockCode)) {
             priceStore.initStock(stockCode);
             if (webSocket != null && !webSocket.isInputClosed()) {
@@ -290,8 +292,9 @@ public class KiwoomWebSocketClient implements ApplicationListener<ApplicationRea
                     JsonNode dataNode = dataArr.get(0);
                     String stockCode = dataNode.path("item").textValue();
                     String rawPrice  = dataNode.path("values").path("10").textValue();
+                    String rawVolume = dataNode.path("values").path("15").textValue();
 
-                    log.info("[Kiwoom] REAL 수신 — stockCode={}, rawPrice={}", stockCode, rawPrice);
+                    log.debug("[Kiwoom] REAL 수신 — stockCode={}, rawPrice={}", stockCode, rawPrice);
 
                     if (stockCode == null || rawPrice == null) {
                         log.warn("[Kiwoom] REAL 필드 누락 — stockCode={}, rawPrice={}", stockCode, rawPrice);
@@ -300,10 +303,11 @@ public class KiwoomWebSocketClient implements ApplicationListener<ApplicationRea
 
                     // 현재가는 부호(+/-)가 붙을 수 있음 — 제거 후 파싱
                     long price = Long.parseLong(rawPrice.replaceAll("[^0-9]", ""));
+                    long volume = rawVolume != null ? Long.parseLong(rawVolume.replaceAll("[^0-9]", "")) : 0L;
                     if (price > 0) {
                         priceStore.updateCurrentPrice(stockCode, price);
                         chartSseRegistry.broadcast(stockCode, price);
-                        candleAggregator.onTick(stockCode, price);
+                        candleAggregator.onTick(stockCode, price, volume);
                     }
                 }
 

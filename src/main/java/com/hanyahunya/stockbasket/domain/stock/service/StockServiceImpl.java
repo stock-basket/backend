@@ -8,6 +8,7 @@ import com.hanyahunya.stockbasket.domain.stock.repository.StockRepository;
 import com.hanyahunya.stockbasket.domain.user.entity.User;
 import com.hanyahunya.stockbasket.domain.user.repository.UserRepository;
 import com.hanyahunya.stockbasket.global.exception.BusinessException;
+import com.hanyahunya.stockbasket.infra.kiwoom.KiwoomChartIngestionService;
 import com.hanyahunya.stockbasket.infra.kiwoom.KiwoomWebSocketClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,6 +33,10 @@ public class StockServiceImpl implements StockService {
     @Autowired
     private KiwoomWebSocketClient kiwoomWebSocketClient;
 
+    @Lazy
+    @Autowired
+    private KiwoomChartIngestionService chartIngestionService;
+
     @Override
     @Transactional
     public void addToBasket(UUID userId, StockAddRequest request) {
@@ -49,7 +54,8 @@ public class StockServiceImpl implements StockService {
         }
 
         user.getStocks().put(stock.getStockCode(), stock);
-        kiwoomWebSocketClient.ensureSubscribed(stock.getStockCode(), userId);
+        kiwoomWebSocketClient.ensureSubscribed(stock.getStockCode());
+        chartIngestionService.fetchAndStoreHistory(stock.getStockCode());
     }
 
     @Override

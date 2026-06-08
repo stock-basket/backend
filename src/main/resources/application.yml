@@ -1,3 +1,6 @@
+app:
+  base-url: ${APP_BASE_URL:https://api.hanyahunya.com}
+
 spring:
   application:
     name: stockbasket
@@ -67,5 +70,10 @@ naver:
 kiwoom:
   token-url: ${KIWOOM_TOKEN_URL:https://api.kiwoom.com/oauth2/token}
   ws-url: ${KIWOOM_WS_URL:wss://api.kiwoom.com:10000/api/dostk/websocket}
+  rest-url: ${KIWOOM_REST_URL:https://api.kiwoom.com}
   appkey: ${KIWOOM_APPKEY}
   secretkey: ${KIWOOM_SECRETKEY}
+
+logging:
+  level:
+    com.hanyahunya.stockbasket: INFO
