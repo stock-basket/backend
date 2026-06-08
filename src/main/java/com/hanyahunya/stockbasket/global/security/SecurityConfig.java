@@ -36,7 +36,8 @@ public class SecurityConfig {
             "/api/users/register",
             "/api/users/login",
             "/api/auth/email/send",
-            "/api/auth/email/verify"
+            "/api/auth/email/verify",
+            "/api/shared-baskets/invitations/accept"
     };
 
     // ── Bean 정의 ─────────────────────────────────────────────────────────────

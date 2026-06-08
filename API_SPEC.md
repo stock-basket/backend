@@ -1,4 +1,4 @@
-# Stockbasket API 명세서
+# Stockbasket API.
 
 > **Base URL** `https://api.stockbasket.io`  
 > **Content-Type** `application/json` (SSE 엔드포인트 제외)  
@@ -13,10 +13,11 @@
 3. [회원 `/api/users`](#3-회원-apiusers)
 4. [계정·알림 설정 `/api/users/me`](#4-계정알림-설정-apiusersme--🔒)
 5. [종목 바구니 `/api/stocks`](#5-종목-바구니-apistocks--🔒)
-6. [뉴스 피드 `/api/news`](#6-뉴스-피드-apinews--🔒)
+6. [뉴스 피드 `/api/news`](#6-뉴스-피드-apinews--🔒) — 6-5. 오늘 요약(전체), 6-6. 오늘 요약(종목별) 추가
 7. [알림 `/api/alerts`](#7-알림-apialerts--🔒)
-8. [실시간 차트 `/api/chart`](#8-실시간-차트-apichart--🔒)
-9. [에러 코드 전체 목록](#9-에러-코드-전체-목록)
+8. [차트 `/api/chart`](#8-차트-apichart--🔒)
+9. [공용 바구니 `/api/shared-baskets`](#9-공용-바구니-apishared-baskets--🔒)
+10. [에러 코드 전체 목록](#10-에러-코드-전체-목록)
 
 ---
 
@@ -658,10 +659,78 @@ GET /api/news/stock/{stockCode}
 **Query Parameter**
 | 파라미터 | 필수 | 기본값 | 설명 |
 |---|---|---|---|
+| `from` | ❌ | — | 조회 시작일 (`yyyy-MM-dd`). `to`와 함께 쓸 때만 유효 |
+| `to` | ❌ | — | 조회 종료일 (`yyyy-MM-dd`). `from`과 함께 쓸 때만 유효 |
 | `page` | ❌ | `0` | 페이지 번호 |
 | `size` | ❌ | `10` | 페이지 크기 |
 
+> `from`, `to` 둘 다 없으면 전체 최신순. 둘 다 있으면 해당 기간 뉴스만 반환. 하나만 보내면 무시하고 전체 조회.
+
 **Response** `200 OK` — 뉴스 Page 응답 (6-1과 동일한 `content` 구조)
+
+**예시**
+```
+GET /api/news/stock/005930?from=2026-05-01&to=2026-05-20&page=0&size=10
+```
+
+---
+
+### 6-5. 오늘 뉴스 요약 조회 — 내 바구니 전체 🔒
+
+```
+GET /api/news/summary
+```
+
+내 바구니 종목 전체의 오늘 뉴스 건수를 요약해 반환한다.
+
+**Response** `200 OK`
+```json
+{
+  "success": true,
+  "message": "OK",
+  "data": {
+    "total": 10,
+    "positive": 5,
+    "negative": 4
+  }
+}
+```
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `total` | `integer` | 오늘 수집된 전체 뉴스 건수 |
+| `positive` | `integer` | 그 중 호재(POSITIVE) 건수 |
+| `negative` | `integer` | 그 중 악재(NEGATIVE) 건수 |
+
+> 중립 건수 = `total - positive - negative`
+
+---
+
+### 6-6. 오늘 뉴스 요약 조회 — 종목별 🔒
+
+```
+GET /api/news/summary/{stockCode}
+```
+
+특정 종목의 오늘 뉴스 건수를 요약해 반환한다.
+
+**Path Parameter**
+| 파라미터 | 타입 | 설명 |
+|---|---|---|
+| `stockCode` | `string` | 종목 코드 (예: `005930`) |
+
+**Response** `200 OK`
+```json
+{
+  "success": true,
+  "message": "OK",
+  "data": {
+    "total": 3,
+    "positive": 2,
+    "negative": 1
+  }
+}
+```
 
 ---
 
@@ -766,7 +835,51 @@ PATCH /api/alerts/read-all
 
 ---
 
-## 8. 실시간 차트 (`/api/chart`) 🔒
+## 8. 차트 (`/api/chart`) 🔒
+
+### 차트 로딩 전략
+
+차트는 두 단계로 구성된다.
+
+```
+[1단계 — 마중물] 화면에 즉시 표시할 최근 데이터 로드
+  GET /candles/minutes  →  당일 분봉 전체 (9:00~현재)
+  GET /candles/daily    →  최근 20 거래일
+  GET /candles/weekly   →  최근 20 주
+
+[2단계 — 히스토리] 사용자가 차트를 왼쪽으로 스크롤할 때 추가 로드
+  GET /candles/daily?before={nextCursor}&limit=200   →  그 이전 N일
+  GET /candles/weekly?before={nextCursor}&limit=200  →  그 이전 N주
+```
+
+**분봉은 페이지네이션 없음** — 당일치만 서버가 유지하고, 실시간 틱(SSE)과 조합해서 현재 분봉을 완성한다.
+
+---
+
+### 캔들 응답 공통 구조
+
+#### 단건 캔들 필드
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `time` | `string` | 분봉: `"yyyy-MM-dd'T'HH:mm"` / 일봉·주봉: `"yyyy-MM-dd"` |
+| `open` | `integer` | 시가 (원) |
+| `high` | `integer` | 고가 (원) |
+| `low` | `integer` | 저가 (원) |
+| `close` | `integer` | 종가 (원) |
+| `volume` | `integer` | 거래량 |
+
+#### 페이지네이션 응답 필드 (일봉·주봉)
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `candles` | `Candle[]` | 캔들 목록 — **오름차순 (오래된 것 → 최신)** |
+| `hasMore` | `boolean` | `true`이면 더 오래된 데이터가 존재 |
+| `nextCursor` | `string\|null` | 다음 요청 시 `before`에 넣을 값 (반환된 캔들 중 가장 오래된 날짜). `hasMore=false`이면 `null` |
+
+> `nextCursor`는 응답에서 직접 꺼내 쓰면 된다 — 별도 계산 불필요.
+
+---
 
 ### 8-1. 실시간 가격 SSE 스트림
 
@@ -808,31 +921,612 @@ data: {"stockCode":"005930","price":72350,"time":"2026-05-07T09:30:01.456Z"}
 | `price` | `integer` | 현재가 (원) |
 | `time` | `string` | ISO-8601 UTC 타임스탬프 |
 
-**JavaScript 예시**
+**분봉 차트에서 SSE 틱 처리 방법**
+
+SSE의 `tick` 이벤트는 분봉 단위가 아닌 **체결 단위**로 온다. 프론트엔드에서 현재 분봉을 직접 업데이트해야 한다.
+
 ```javascript
 const es = new EventSource('/api/chart/005930/stream', {
   headers: { Authorization: `Bearer ${accessToken}` }
 });
 
-es.addEventListener('snapshot', e => {
-  const { price } = JSON.parse(e.data);
-  console.log('현재가:', price);
-});
-
 es.addEventListener('tick', e => {
   const { price, time } = JSON.parse(e.data);
-  chart.update(price, time);
+  const minuteKey = time.slice(0, 16); // "2026-05-07T09:31"
+
+  const lastCandle = chart.getLastCandle();
+  if (lastCandle?.time === minuteKey) {
+    // 현재 분봉 업데이트
+    lastCandle.high  = Math.max(lastCandle.high, price);
+    lastCandle.low   = Math.min(lastCandle.low, price);
+    lastCandle.close = price;
+    chart.updateLastCandle(lastCandle);
+  } else {
+    // 새 분봉 시작
+    chart.addCandle({ time: minuteKey, open: price, high: price, low: price, close: price, volume: 0 });
+  }
 });
-
-es.onerror = () => es.close();
 ```
-
-> **1분봉 저장**: 서버는 수신된 틱을 분 단위 OHLC 캔들로 집계해 DB에 저장한다.  
-> 과거 캔들 조회 API는 추후 추가 예정.
 
 ---
 
-## 9. 에러 코드 전체 목록
+### 8-2. 분봉 조회 (당일)
+
+```
+GET /api/chart/{stockCode}/candles/minutes
+```
+
+당일 9:00 이후의 1분봉 전체를 반환한다. SSE 스트림과 함께 사용해 실시간 분봉 차트를 완성한다.
+
+**Path Parameter**
+| 파라미터 | 타입 | 설명 |
+|---|---|---|
+| `stockCode` | `string` | 종목 코드 |
+
+**Response** `200 OK`
+```json
+{
+  "success": true,
+  "message": "OK",
+  "data": [
+    { "time": "2026-05-07T09:00", "open": 72000, "high": 72400, "low": 71900, "close": 72300, "volume": 15230 },
+    { "time": "2026-05-07T09:01", "open": 72300, "high": 72500, "low": 72200, "close": 72450, "volume": 8740 }
+  ]
+}
+```
+
+**분봉 차트 초기화 흐름**
+
+```
+1. GET /candles/minutes  →  오늘 분봉 렌더링
+2. GET /stream (SSE)     →  tick 수신 → 마지막 캔들 실시간 업데이트
+```
+
+장 외 시간(09:00 이전 또는 15:30 이후) 또는 종목 등록 직후에는 `data: []`가 반환될 수 있다.
+
+---
+
+### 8-3. 일봉 조회 (cursor 페이지네이션)
+
+```
+GET /api/chart/{stockCode}/candles/daily
+```
+
+**Path Parameter**
+| 파라미터 | 타입 | 설명 |
+|---|---|---|
+| `stockCode` | `string` | 종목 코드 |
+
+**Query Parameter**
+| 파라미터 | 필수 | 기본값 | 설명 |
+|---|---|---|---|
+| `before` | ❌ | — | 이 날짜보다 **이전** 데이터 조회 (`yyyy-MM-dd`). 생략 시 가장 최신 데이터부터 반환 |
+| `limit` | ❌ | `20` | 반환할 캔들 수 (최대 `500`) |
+
+**Response** `200 OK`
+```json
+{
+  "success": true,
+  "message": "OK",
+  "data": {
+    "candles": [
+      { "time": "2026-04-18", "open": 71500, "high": 72800, "low": 71200, "close": 72300, "volume": 8234567 },
+      { "time": "2026-04-21", "open": 72300, "high": 73100, "low": 72100, "close": 72900, "volume": 7123456 }
+    ],
+    "hasMore": true,
+    "nextCursor": "2026-04-18"
+  }
+}
+```
+
+**사용 예시**
+
+```javascript
+// 1. 초기 로드 (화면에 즉시 표시)
+const { candles, hasMore, nextCursor } = await fetchDailyCandles('005930');
+chart.render(candles);
+
+// 2. 사용자가 차트 왼쪽 끝으로 스크롤 시 추가 로드
+async function loadMore(cursor) {
+  const res = await fetchDailyCandles('005930', { before: cursor, limit: 200 });
+  chart.prepend(res.candles);          // 차트 왼쪽에 붙이기
+  if (res.hasMore) nextCursor = res.nextCursor;
+  else markHistoryComplete();          // hasMore=false → 더 이상 없음
+}
+```
+
+> `candles`는 항상 **오름차순(오래된 것 → 최신)** 이므로 차트 라이브러리에 그대로 넣으면 된다.
+
+---
+
+### 8-4. 주봉 조회 (cursor 페이지네이션)
+
+```
+GET /api/chart/{stockCode}/candles/weekly
+```
+
+일봉과 동일한 cursor 페이지네이션 구조. `time`은 해당 주의 **월요일** 날짜.
+
+**Path Parameter**
+| 파라미터 | 타입 | 설명 |
+|---|---|---|
+| `stockCode` | `string` | 종목 코드 |
+
+**Query Parameter**
+| 파라미터 | 필수 | 기본값 | 설명 |
+|---|---|---|---|
+| `before` | ❌ | — | 이 날짜보다 이전 데이터 조회 (`yyyy-MM-dd`). 생략 시 최신부터 반환 |
+| `limit` | ❌ | `20` | 반환할 캔들 수 (최대 `500`) |
+
+**Response** `200 OK`
+```json
+{
+  "success": true,
+  "message": "OK",
+  "data": {
+    "candles": [
+      { "time": "2026-04-14", "open": 71000, "high": 73500, "low": 70800, "close": 72900, "volume": 38452100 },
+      { "time": "2026-04-21", "open": 72900, "high": 74200, "low": 72500, "close": 73800, "volume": 41230900 }
+    ],
+    "hasMore": true,
+    "nextCursor": "2026-04-14"
+  }
+}
+```
+
+---
+
+### 8-5. 전체 차트 초기화 흐름 (타임프레임 전환 포함)
+
+```
+사용자가 종목 선택
+        ↓
+병렬 호출:
+  GET /candles/minutes       → 분봉 차트 초기 렌더링
+  GET /candles/daily         → 일봉 차트 초기 렌더링  (before 없음, limit=20)
+  GET /candles/weekly        → 주봉 차트 초기 렌더링  (before 없음, limit=20)
+  GET /stream (SSE)          → 실시간 틱 수신 시작
+        ↓
+렌더링 완료 (빠른 초기 표시)
+        ↓
+사용자가 차트를 왼쪽으로 드래그
+        ↓
+GET /candles/daily?before={nextCursor}&limit=200   (일봉 추가 로드)
+GET /candles/weekly?before={nextCursor}&limit=200  (주봉 추가 로드)
+        ↓
+hasMore=false 가 될 때까지 반복 → 전체 히스토리 완성
+```
+
+---
+
+## 9. 공용 바구니 (`/api/shared-baskets`) 🔒
+
+공용 바구니는 여러 사용자가 함께 관리하는 종목 바구니다. 부부, 친구, 팀 등 그룹 단위로 관심 종목을 공유할 수 있다.
+
+### 공용 바구니 초대 플로우
+
+```
+[1] GET  /api/shared-baskets/users/search?email=  → 초대할 유저 닉네임·이메일 사전 확인
+[2] POST /api/shared-baskets/{basketId}/invite     → 해당 유저에게 초대 이메일 발송 (48시간 유효)
+[3]      수신자가 이메일에서 토큰 확인 → 앱에서 로그인
+[4] POST /api/shared-baskets/invitations/accept?token=  → 토큰 제출 → 바구니 합류
+```
+
+---
+
+### 응답 공통 필드
+
+**바구니 요약 (`SharedBasketSummaryResponse`)**
+```json
+{
+  "id": 1,
+  "name": "우리 가족 바구니",
+  "ownerNickname": "홍길동",
+  "isOwner": true,
+  "memberCount": 2,
+  "stockCount": 5
+}
+```
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `id` | `long` | 바구니 ID |
+| `name` | `string` | 바구니 이름 |
+| `ownerNickname` | `string` | 소유자 닉네임 |
+| `isOwner` | `boolean` | 현재 로그인 유저가 소유자인지 여부 |
+| `memberCount` | `integer` | 멤버 수 (소유자 제외) |
+| `stockCount` | `integer` | 담긴 종목 수 |
+
+---
+
+### 9-1. 유저 검색 (초대 전 확인)
+
+```
+GET /api/shared-baskets/users/search?email={email}
+```
+
+초대할 유저가 가입되어 있는지 확인하고 닉네임을 보여주는 용도.  
+프론트엔드에서 "이 유저에게 초대장을 보내시겠습니까?" 확인 UI에 사용한다.
+
+**Query Parameter**
+| 파라미터 | 필수 | 설명 |
+|---|---|---|
+| `email` | ✅ | 검색할 정확한 이메일 주소 |
+
+**Response** `200 OK`
+```json
+{
+  "success": true,
+  "message": "OK",
+  "data": {
+    "email": "friend@example.com",
+    "nickname": "김철수"
+  }
+}
+```
+
+**Error**
+| 코드 | HTTP | 조건 |
+|---|---|---|
+| `USER_404` | 404 | 가입되지 않은 이메일 |
+
+---
+
+### 9-2. 공용 바구니 생성
+
+```
+POST /api/shared-baskets
+```
+
+**Request Body**
+```json
+{ "name": "우리 가족 바구니" }
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+|---|---|---|---|
+| `name` | `string` | ✅ | 바구니 이름 (최대 30자) |
+
+**Response** `201 Created`
+```json
+{
+  "success": true,
+  "message": "OK",
+  "data": {
+    "id": 1,
+    "name": "우리 가족 바구니",
+    "ownerNickname": "홍길동",
+    "isOwner": true,
+    "memberCount": 0,
+    "stockCount": 0
+  }
+}
+```
+
+---
+
+### 9-3. 내 공용 바구니 목록 조회
+
+```
+GET /api/shared-baskets
+```
+
+내가 소유하거나 멤버로 참여 중인 바구니를 모두 반환한다.
+
+**Response** `200 OK`
+```json
+{
+  "success": true,
+  "message": "OK",
+  "data": [
+    {
+      "id": 1,
+      "name": "우리 가족 바구니",
+      "ownerNickname": "홍길동",
+      "isOwner": true,
+      "memberCount": 1,
+      "stockCount": 3
+    },
+    {
+      "id": 2,
+      "name": "친구들 바구니",
+      "ownerNickname": "김철수",
+      "isOwner": false,
+      "memberCount": 3,
+      "stockCount": 7
+    }
+  ]
+}
+```
+
+---
+
+### 9-4. 공용 바구니 상세 조회
+
+```
+GET /api/shared-baskets/{basketId}
+```
+
+멤버 목록과 종목 목록을 함께 반환한다. 바구니에 참여 중인 유저만 조회 가능.
+
+**Path Parameter**
+| 파라미터 | 타입 | 설명 |
+|---|---|---|
+| `basketId` | `long` | 바구니 ID |
+
+**Response** `200 OK`
+```json
+{
+  "success": true,
+  "message": "OK",
+  "data": {
+    "id": 1,
+    "name": "우리 가족 바구니",
+    "isOwner": true,
+    "owner": {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "email": "owner@example.com",
+      "nickname": "홍길동"
+    },
+    "members": [
+      {
+        "id": "661f9511-f30c-52e5-b827-557766551111",
+        "email": "friend@example.com",
+        "nickname": "김철수"
+      }
+    ],
+    "stocks": [
+      {
+        "stockCode": "005930",
+        "name": "삼성전자",
+        "market": "KOSPI",
+        "positiveNewsCount": 0,
+        "negativeNewsCount": 0,
+        "neutralNewsCount": 0
+      }
+    ]
+  }
+}
+```
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `isOwner` | `boolean` | 현재 로그인 유저가 소유자인지 여부 (멤버 관리 UI 노출 여부 결정에 사용) |
+| `owner` | `object` | 소유자 정보 |
+| `members` | `array` | 멤버 목록 (소유자 제외) |
+| `stocks` | `array` | 담긴 종목 목록 (뉴스 카운트는 공용 바구니에서 0으로 반환) |
+
+**Error**
+| 코드 | HTTP | 조건 |
+|---|---|---|
+| `SHARED_404` | 404 | 존재하지 않는 바구니 |
+| `SHARED_403` | 403 | 참여하지 않은 바구니 |
+
+---
+
+### 9-5. 공용 바구니 삭제
+
+```
+DELETE /api/shared-baskets/{basketId}
+```
+
+소유자만 삭제 가능. 삭제 시 발송 대기 중인 초대 기록도 함께 삭제된다.
+
+**Path Parameter**
+| 파라미터 | 타입 | 설명 |
+|---|---|---|
+| `basketId` | `long` | 바구니 ID |
+
+**Response** `200 OK`
+```json
+{ "success": true, "message": "OK", "data": null }
+```
+
+**Error**
+| 코드 | HTTP | 조건 |
+|---|---|---|
+| `SHARED_404` | 404 | 존재하지 않는 바구니 |
+| `SHARED_403_OWNER` | 403 | 소유자가 아님 |
+
+---
+
+### 9-6. 유저 초대 (이메일 발송)
+
+```
+POST /api/shared-baskets/{basketId}/invite
+```
+
+바구니에 참여 중인 모든 멤버(소유자 포함)가 초대할 수 있다.  
+초대 이메일에는 **48시간 유효한 토큰**이 포함되어 발송된다.  
+수신자가 토큰으로 수락 요청(9-7)을 하면 바구니에 합류된다.
+
+**Path Parameter**
+| 파라미터 | 타입 | 설명 |
+|---|---|---|
+| `basketId` | `long` | 바구니 ID |
+
+**Request Body**
+```json
+{ "email": "friend@example.com" }
+```
+
+> 초대 전 9-1로 유저 존재 여부를 미리 확인하는 것을 권장한다.
+
+**Response** `200 OK`
+```json
+{ "success": true, "message": "OK", "data": null }
+```
+
+**Error**
+| 코드 | HTTP | 조건 |
+|---|---|---|
+| `SHARED_404` | 404 | 존재하지 않는 바구니 |
+| `SHARED_403` | 403 | 바구니에 참여 중이지 않음 |
+| `USER_404` | 404 | 가입되지 않은 이메일 |
+| `SHARED_400_SELF` | 400 | 자기 자신 초대 시도 |
+| `SHARED_409_MEMBER` | 409 | 이미 바구니의 멤버 |
+| `SHARED_409_INVITE` | 409 | 이미 유효한 초대가 발송된 상태 |
+
+---
+
+### 9-7. 초대 수락
+
+```
+GET /api/shared-baskets/invitations/accept?token={token}
+```
+
+> 인증 불필요 (whitelist) — 이메일의 **수락하기** 버튼이 이 URL로 직접 연결된다.
+
+이메일의 수락하기 버튼을 클릭하면 바로 이 엔드포인트가 호출되어 바구니 멤버로 등록된다.  
+별도 로그인 없이 처리되며, 초대 이메일 수신 주소와 가입된 계정 이메일이 일치하는 유저를 자동으로 찾아 등록한다.
+
+**Query Parameter**
+| 파라미터 | 필수 | 설명 |
+|---|---|---|
+| `token` | ✅ | 이메일 버튼 URL에 포함된 초대 토큰 |
+
+**Response** `200 OK`
+```json
+{
+  "success": true,
+  "message": "OK",
+  "data": {
+    "id": 1,
+    "name": "우리 가족 바구니",
+    "ownerNickname": "홍길동",
+    "isOwner": false,
+    "memberCount": 2,
+    "stockCount": 3
+  }
+}
+```
+수락 성공 후 합류된 바구니의 요약 정보를 반환한다. 프론트엔드에서 해당 바구니 상세 화면으로 바로 이동하는 데 사용할 수 있다.
+
+**Error**
+| 코드 | HTTP | 조건 |
+|---|---|---|
+| `SHARED_404_INVITE` | 404 | 존재하지 않는 토큰 |
+| `SHARED_409_ACCEPTED` | 409 | 이미 수락된 초대 |
+| `SHARED_400_EXPIRED` | 400 | 만료된 초대 (48시간 초과) |
+| `USER_404` | 404 | 초대된 이메일로 가입된 유저 없음 |
+
+---
+
+### 9-8. 바구니 나가기
+
+```
+DELETE /api/shared-baskets/{basketId}/leave
+```
+
+멤버가 스스로 바구니를 떠난다. 소유자는 나갈 수 없으며 바구니를 삭제(9-5)해야 한다.
+
+**Path Parameter**
+| 파라미터 | 타입 | 설명 |
+|---|---|---|
+| `basketId` | `long` | 바구니 ID |
+
+**Response** `200 OK`
+```json
+{ "success": true, "message": "OK", "data": null }
+```
+
+**Error**
+| 코드 | HTTP | 조건 |
+|---|---|---|
+| `SHARED_404` | 404 | 존재하지 않는 바구니 |
+| `SHARED_400_LEAVE` | 400 | 소유자는 나갈 수 없음 |
+| `SHARED_404_MEMBER` | 404 | 참여 중이지 않은 바구니 |
+
+---
+
+### 9-9. 멤버 강제 퇴장
+
+```
+DELETE /api/shared-baskets/{basketId}/members/{memberId}
+```
+
+소유자 전용. 특정 멤버를 바구니에서 내보낸다.
+
+**Path Parameter**
+| 파라미터 | 타입 | 설명 |
+|---|---|---|
+| `basketId` | `long` | 바구니 ID |
+| `memberId` | `string (UUID)` | 내보낼 멤버의 유저 ID |
+
+**Response** `200 OK`
+```json
+{ "success": true, "message": "OK", "data": null }
+```
+
+**Error**
+| 코드 | HTTP | 조건 |
+|---|---|---|
+| `SHARED_403_OWNER` | 403 | 소유자가 아님 |
+| `SHARED_404_MEMBER` | 404 | 해당 멤버가 바구니에 없음 |
+
+---
+
+### 9-10. 공용 바구니에 종목 추가
+
+```
+POST /api/shared-baskets/{basketId}/stocks
+```
+
+소유자·멤버 모두 가능. 최대 **30개** 종목까지 담을 수 있다.
+
+**Path Parameter**
+| 파라미터 | 타입 | 설명 |
+|---|---|---|
+| `basketId` | `long` | 바구니 ID |
+
+**Request Body**
+```json
+{ "stockCode": "005930" }
+```
+
+**Response** `200 OK`
+```json
+{ "success": true, "message": "OK", "data": null }
+```
+
+**Error**
+| 코드 | HTTP | 조건 |
+|---|---|---|
+| `SHARED_403` | 403 | 참여 중이지 않은 바구니 |
+| `STOCK_404` | 404 | 존재하지 않는 종목 코드 |
+| `STOCK_409` | 409 | 이미 바구니에 담긴 종목 |
+| `SHARED_400_LIMIT` | 400 | 종목 한도 초과 (최대 30개) |
+
+---
+
+### 9-11. 공용 바구니에서 종목 제거
+
+```
+DELETE /api/shared-baskets/{basketId}/stocks/{stockCode}
+```
+
+소유자·멤버 모두 가능.
+
+**Path Parameter**
+| 파라미터 | 타입 | 설명 |
+|---|---|---|
+| `basketId` | `long` | 바구니 ID |
+| `stockCode` | `string` | 제거할 종목 코드 |
+
+**Response** `200 OK`
+```json
+{ "success": true, "message": "OK", "data": null }
+```
+
+**Error**
+| 코드 | HTTP | 조건 |
+|---|---|---|
+| `SHARED_403` | 403 | 참여 중이지 않은 바구니 |
+| `SHARED_404_STOCK` | 404 | 바구니에 담겨있지 않은 종목 |
+
+---
+
+## 10. 에러 코드 전체 목록
 
 | 코드 | HTTP | 설명 |
 |---|---|---|
@@ -849,6 +1543,19 @@ es.onerror = () => es.close();
 | `NEWS_400` | 400 | 잘못된 sentiment 값 |
 | `VALID_400` | 400 | 요청 유효성 검증 실패 (상세 내용은 message에 포함) |
 | `SERVER_500` | 500 | 서버 내부 오류 |
+| `SHARED_404` | 404 | 존재하지 않는 공용 바구니 |
+| `SHARED_403` | 403 | 바구니 접근 권한 없음 (참여 중이지 않음) |
+| `SHARED_403_OWNER` | 403 | 소유자만 수행 가능한 작업 |
+| `SHARED_404_MEMBER` | 404 | 해당 멤버를 바구니에서 찾을 수 없음 |
+| `SHARED_400_LEAVE` | 400 | 소유자는 바구니를 나갈 수 없음 |
+| `SHARED_409_MEMBER` | 409 | 이미 바구니의 멤버 |
+| `SHARED_400_SELF` | 400 | 자기 자신을 초대할 수 없음 |
+| `SHARED_409_INVITE` | 409 | 이미 유효한 초대가 발송된 상태 |
+| `SHARED_404_INVITE` | 404 | 존재하지 않는 초대 토큰 |
+| `SHARED_409_ACCEPTED` | 409 | 이미 수락된 초대 |
+| `SHARED_400_EXPIRED` | 400 | 만료된 초대 (48시간 초과) |
+| `SHARED_400_LIMIT` | 400 | 공용 바구니 종목 한도 초과 (최대 30개) |
+| `SHARED_404_STOCK` | 404 | 공용 바구니에 담겨있지 않은 종목 |
 
 ---
 
@@ -869,4 +1576,4 @@ es.onerror = () => es.close();
 
 ---
 
-*최종 수정: 2026-05-07*
+*최종 수정: 2026-06-02*
