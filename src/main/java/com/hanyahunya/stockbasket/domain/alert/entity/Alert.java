@@ -30,13 +30,14 @@ public class Alert {
 
     private Double priceChangeRate;
 
-    private boolean isRead;
+    @Column(name = "is_read")
+    private boolean read;
 
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
     @PrePersist
-    protected void onCreate() { this.createdAt = LocalDateTime.now(); this.isRead = false; }
+    protected void onCreate() { this.createdAt = LocalDateTime.now(); this.read = false; }
 
-    public void markRead() { this.isRead = true; }
+    public void markRead() { this.read = true; }
 }
