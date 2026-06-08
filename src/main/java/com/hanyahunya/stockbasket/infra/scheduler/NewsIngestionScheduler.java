@@ -26,6 +26,12 @@ public class NewsIngestionScheduler {
         newsIngestionService.ingestAll(20);
     }
 
+    @Scheduled(cron = "0 45 0 * * MON-FRI", zone = "Asia/Seoul")
+    public void test() {
+        log.info("[NewsScheduler] 장전 뉴스 수집 시작");
+        newsIngestionService.ingestAll(100);
+    }
+
     // 장중: 12시 00분 (점심)
     @Scheduled(cron = "0 0 12 * * MON-FRI", zone = "Asia/Seoul")
     public void midDayIngest() {

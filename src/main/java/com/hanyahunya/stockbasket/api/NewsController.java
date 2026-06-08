@@ -2,6 +2,7 @@ package com.hanyahunya.stockbasket.api;
 
 import com.hanyahunya.stockbasket.domain.news.dto.NewsDetailResponse;
 import com.hanyahunya.stockbasket.domain.news.dto.NewsResponse;
+import com.hanyahunya.stockbasket.domain.news.dto.NewsSummaryResponse;
 import com.hanyahunya.stockbasket.domain.news.service.NewsService;
 import com.hanyahunya.stockbasket.global.response.ApiResponse;
 import com.hanyahunya.stockbasket.global.security.UserPrincipal;
@@ -9,9 +10,12 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+
+import java.time.LocalDate;
 
 /**
  * 뉴스 피드 관련 엔드포인트.
@@ -39,6 +43,26 @@ public class NewsController {
                 : newsService.getNewsByUser(principal.getUserId(), pageable);
 
         return ResponseEntity.ok(ApiResponse.ok(result));
+    }
+
+    /**
+     * 오늘 뉴스 요약 — 전체 / 호재 / 악재 건수 (내 바구니 전체).
+     */
+    @GetMapping("/summary")
+    public ResponseEntity<ApiResponse<NewsSummaryResponse>> getTodaySummary(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(newsService.getTodayNewsSummary(principal.getUserId())));
+    }
+
+    /**
+     * 오늘 뉴스 요약 — 종목별.
+     */
+    @GetMapping("/summary/{stockCode}")
+    public ResponseEntity<ApiResponse<NewsSummaryResponse>> getTodaySummaryByStock(
+            @PathVariable String stockCode
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(newsService.getTodayNewsSummaryByStock(stockCode)));
     }
 
     /**
@@ -72,8 +96,13 @@ public class NewsController {
     @GetMapping("/stock/{stockCode}")
     public ResponseEntity<ApiResponse<Page<NewsResponse>>> getNewsByStock(
             @PathVariable String stockCode,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @PageableDefault(size = 10) Pageable pageable
     ) {
-        return ResponseEntity.ok(ApiResponse.ok(newsService.getNewsByStock(stockCode, pageable)));
+        Page<NewsResponse> result = (from != null && to != null)
+                ? newsService.getNewsByStockAndDateRange(stockCode, from, to, pageable)
+                : newsService.getNewsByStock(stockCode, pageable);
+        return ResponseEntity.ok(ApiResponse.ok(result));
     }
 }

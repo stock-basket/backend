@@ -6,6 +6,7 @@ import com.hanyahunya.stockbasket.domain.analysis.repository.NewsAnalysisReposit
 import com.hanyahunya.stockbasket.domain.news.NewsErrorCode;
 import com.hanyahunya.stockbasket.domain.news.dto.NewsDetailResponse;
 import com.hanyahunya.stockbasket.domain.news.dto.NewsResponse;
+import com.hanyahunya.stockbasket.domain.news.dto.NewsSummaryResponse;
 import com.hanyahunya.stockbasket.domain.news.entity.News;
 import com.hanyahunya.stockbasket.domain.news.repository.NewsRepository;
 import com.hanyahunya.stockbasket.global.exception.BusinessException;
@@ -15,6 +16,11 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -57,11 +63,45 @@ public class NewsServiceImpl implements NewsService {
     }
 
     @Override
+    public Page<NewsResponse> getNewsByStockAndDateRange(String stockCode, LocalDate from, LocalDate to, Pageable pageable) {
+        ZoneId kst = ZoneId.of("Asia/Seoul");
+        LocalDateTime fromDt = from.atStartOfDay(kst).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
+        LocalDateTime toDt = to.atTime(LocalTime.MAX).atZone(kst).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
+        return convertToNewsResponsePage(
+                newsRepository.findAllByStock_StockCodeAndPublishedAtBetweenOrderByPublishedAtDesc(
+                        stockCode, fromDt, toDt, pageable));
+    }
+
+    @Override
     public NewsDetailResponse getNewsDetail(Long newsId) {
         News news = newsRepository.findById(newsId)
                 .orElseThrow(() -> new BusinessException(NewsErrorCode.NEWS_NOT_FOUND));
         NewsAnalysis na = newsAnalysisRepository.findByNews_Id(newsId).orElse(null);
         return toDetailResponse(news, na);
+    }
+
+    @Override
+    public NewsSummaryResponse getTodayNewsSummary(UUID userId) {
+        LocalDateTime todayStart = LocalDate.now(ZoneId.of("Asia/Seoul"))
+                .atStartOfDay(ZoneId.of("Asia/Seoul"))
+                .withZoneSameInstant(ZoneOffset.UTC)
+                .toLocalDateTime();
+        long total    = newsRepository.countTodayByUserId(userId, todayStart);
+        long positive = newsRepository.countTodayByUserIdAndSentiment(userId, todayStart, SentimentType.POSITIVE);
+        long negative = newsRepository.countTodayByUserIdAndSentiment(userId, todayStart, SentimentType.NEGATIVE);
+        return new NewsSummaryResponse(total, positive, negative);
+    }
+
+    @Override
+    public NewsSummaryResponse getTodayNewsSummaryByStock(String stockCode) {
+        LocalDateTime todayStart = LocalDate.now(ZoneId.of("Asia/Seoul"))
+                .atStartOfDay(ZoneId.of("Asia/Seoul"))
+                .withZoneSameInstant(ZoneOffset.UTC)
+                .toLocalDateTime();
+        long total    = newsRepository.countByStock_StockCodeAndPublishedAtGreaterThanEqual(stockCode, todayStart);
+        long positive = newsRepository.countTodayByStockCodeAndSentiment(stockCode, todayStart, SentimentType.POSITIVE);
+        long negative = newsRepository.countTodayByStockCodeAndSentiment(stockCode, todayStart, SentimentType.NEGATIVE);
+        return new NewsSummaryResponse(total, positive, negative);
     }
 
     private Page<NewsResponse> convertToNewsResponsePage(Page<News> newsPage) {

@@ -64,61 +64,73 @@ public class NaverNewsIngestionService implements NewsIngestionService {
         }
 
         String query = stock.getName();
-        int display = Math.min(Math.max(count, 1), 100);
-
-        NaverNewsResponse response = restClient.get()
-                .uri(uriBuilder -> uriBuilder
-                        .scheme("https")
-                        .host("openapi.naver.com")
-                        .path("/v1/search/news.json")
-                        .queryParam("query", query)
-                        .queryParam("display", display)
-                        .queryParam("sort", "date")
-                        .build())
-                .header("X-Naver-Client-Id", props.clientId())
-                .header("X-Naver-Client-Secret", props.clientSecret())
-                .retrieve()
-                .body(NaverNewsResponse.class);
-
-        if (response == null || response.items() == null) {
-            log.debug("[NewsIngestion] 결과 없음: {}", stockCode);
-            return;
-        }
+        int pageSize = 100;
+        int remaining = Math.max(count, 1);
 
         NewsCrawler crawler = newsCrawlerFactory.getNewsCrawler(Provider.NAVER);
         int saved = 0;
-        for (NaverNewsResponse.Item item : response.items()) {
-            if (!urlFilter.isAllowed(item.link())) {
-                log.debug("[NewsIngestion] URL 필터로 제외: {}", item.link());
-                continue;
+        int start = 1;
+
+        while (remaining > 0) {
+            int display = Math.min(remaining, pageSize);
+            int currentStart = start;
+
+            NaverNewsResponse response = restClient.get()
+                    .uri(uriBuilder -> uriBuilder
+                            .scheme("https")
+                            .host("openapi.naver.com")
+                            .path("/v1/search/news.json")
+                            .queryParam("query", query)
+                            .queryParam("display", display)
+                            .queryParam("start", currentStart)
+                            .queryParam("sort", "date")
+                            .build())
+                    .header("X-Naver-Client-Id", props.clientId())
+                    .header("X-Naver-Client-Secret", props.clientSecret())
+                    .retrieve()
+                    .body(NaverNewsResponse.class);
+
+            if (response == null || response.items() == null || response.items().isEmpty()) {
+                log.debug("[NewsIngestion] 결과 없음: {} (start={})", stockCode, currentStart);
+                break;
             }
-            if (newsRepository.existsBySourceUrl(item.link())) continue;
-            try {
-                NewsCrawlResult crawlResult = crawler.crawl(item.link());
 
-                String finalContent = stripHtml(item.description());
-                String finalPublisher = null;
+            remaining -= response.items().size();
+            start += response.items().size();
 
-                if (crawlResult != null) {
-                    if (crawlResult.getContent() != null && !crawlResult.getContent().isBlank()) {
-                        finalContent = crawlResult.getContent();
-                    }
-                    if (crawlResult.getPublisher() != null && !crawlResult.getPublisher().isBlank()) {
-                        finalPublisher = crawlResult.getPublisher();
-                    }
+            for (NaverNewsResponse.Item item : response.items()) {
+                if (!urlFilter.isAllowed(item.link())) {
+                    log.debug("[NewsIngestion] URL 필터로 제외: {}", item.link());
+                    continue;
                 }
+                if (newsRepository.existsBySourceUrl(item.link())) continue;
+                try {
+                    NewsCrawlResult crawlResult = crawler.crawl(item.link());
 
-                News savedNews = newsRepository.save(News.builder()
-                        .stock(stock)
-                        .title(stripHtml(item.title()))
-                        .content(finalContent)
-                        .sourceUrl(item.link())
-                        .publisher(finalPublisher)
-                        .publishedAt(parsePubDate(item.pubDate()))
-                        .build());
-                analysisService.analyzeAndSave(savedNews.getId());
-                saved++;
-            } catch (DataIntegrityViolationException ignored) {}
+                    String finalContent = stripHtml(item.description());
+                    String finalPublisher = null;
+
+                    if (crawlResult != null) {
+                        if (crawlResult.getContent() != null && !crawlResult.getContent().isBlank()) {
+                            finalContent = crawlResult.getContent();
+                        }
+                        if (crawlResult.getPublisher() != null && !crawlResult.getPublisher().isBlank()) {
+                            finalPublisher = crawlResult.getPublisher();
+                        }
+                    }
+
+                    News savedNews = newsRepository.save(News.builder()
+                            .stock(stock)
+                            .title(stripHtml(item.title()))
+                            .content(finalContent)
+                            .sourceUrl(item.link())
+                            .publisher(finalPublisher)
+                            .publishedAt(parsePubDate(item.pubDate()))
+                            .build());
+                    analysisService.analyzeAndSave(savedNews.getId());
+                    saved++;
+                } catch (DataIntegrityViolationException ignored) {}
+            }
         }
         log.info("[NewsIngestion] {} 뉴스 {}건 저장", stockCode, saved);
     }
@@ -130,9 +142,9 @@ public class NaverNewsIngestionService implements NewsIngestionService {
 
     @Override
     public void ingestAll(int count) {
-        List<Stock> stocks = stockRepository.findAll();
-        log.info("[NewsIngestion] 전체 수집 시작 — 종목 {}개", stocks.size());
-        stocks.forEach(s -> ingestByStock(s.getStockCode(), count));
+        List<String> stockCodes = stockRepository.findAllRegisteredStockCodes();
+        log.info("[NewsIngestion] 전체 수집 시작 — 종목 {}개", stockCodes.size());
+        stockCodes.forEach(code -> ingestByStock(code, count));
     }
 
     private LocalDateTime parsePubDate(String pubDate) {
