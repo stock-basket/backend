@@ -20,6 +20,10 @@ public interface DailyCandleRepository extends JpaRepository<DailyCandle, Long> 
     List<DailyCandle> findByStockCodeAndTradingDateBeforeOrderByTradingDateDesc(
             String stockCode, LocalDate before, Pageable pageable);
 
+    /** 기간 내 확정 일봉 ASC (주봉 live 합성용 — 이번 주 월요일~어제) */
+    List<DailyCandle> findByStockCodeAndTradingDateBetweenOrderByTradingDateAsc(
+            String stockCode, LocalDate from, LocalDate to);
+
     Optional<DailyCandle> findTopByStockCodeOrderByTradingDateDesc(String stockCode);
 
     boolean existsByStockCode(String stockCode);
